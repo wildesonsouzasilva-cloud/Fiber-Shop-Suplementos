@@ -17,18 +17,32 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'Fiber Shop Suplementos — Controle Financeiro',
+  title: 'Fiber Shop Sistema',
   description:
     'Sistema de controle financeiro, fluxo de caixa, registro de vendas mensais e apuração de comissões para a Fiber Shop Suplementos.',
+  icons: {
+    icon: [
+      {
+        url: '/assets/aistudio/Black_White_Minimal_Simple_Modern_Creative_Sport_Club_Run_Logo__2__8ce0b33a.png',
+        type: 'image/png',
+      },
+    ],
+    shortcut: [
+      '/assets/aistudio/Black_White_Minimal_Simple_Modern_Creative_Sport_Club_Run_Logo__2__8ce0b33a.png',
+    ],
+    apple: [
+      '/assets/aistudio/Black_White_Minimal_Simple_Modern_Creative_Sport_Club_Run_Logo__2__8ce0b33a.png',
+    ],
+  },
   openGraph: {
-    title: 'Fiber Shop Suplementos — Controle Financeiro',
+    title: 'Fiber Shop Sistema',
     description:
       'Sistema de controle financeiro, fluxo de caixa, registro de vendas mensais e apuração de comissões para a Fiber Shop Suplementos.',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Fiber Shop Suplementos — Controle Financeiro',
+    title: 'Fiber Shop Sistema',
     description:
       'Sistema de controle financeiro, fluxo de caixa, registro de vendas mensais e apuração de comissões para a Fiber Shop Suplementos.',
   },
