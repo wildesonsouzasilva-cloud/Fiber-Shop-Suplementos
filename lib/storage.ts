@@ -216,6 +216,41 @@ export interface InitialStoreData {
   payouts: CommissionPayoutsMap;
 }
 
+export function buildInitialSeedData(): InitialStoreData {
+  return buildSeedData();
+}
+
+export function readExistingLocalDataIfAny(): InitialStoreData | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const rawSellers = window.localStorage.getItem(STORAGE_KEYS.SELLERS);
+    const rawSales = window.localStorage.getItem(STORAGE_KEYS.SALES);
+    const rawGoals = window.localStorage.getItem(STORAGE_KEYS.GOALS);
+    const rawPayouts = window.localStorage.getItem(STORAGE_KEYS.PAYOUTS);
+
+    const sellers: Seller[] = rawSellers ? JSON.parse(rawSellers) : [];
+    const sales: Sale[] = rawSales ? JSON.parse(rawSales) : [];
+    const goals: MonthlyGoalsMap = rawGoals ? JSON.parse(rawGoals) : {};
+    const payouts: CommissionPayoutsMap = rawPayouts ? JSON.parse(rawPayouts) : {};
+
+    const validSellers = Array.isArray(sellers) ? sellers : [];
+    const validSales = Array.isArray(sales) ? sales : [];
+
+    if (validSellers.length === 0 && validSales.length === 0) {
+      return null;
+    }
+
+    return {
+      sellers: validSellers,
+      sales: validSales,
+      goals: goals && typeof goals === 'object' ? goals : {},
+      payouts: payouts && typeof payouts === 'object' ? payouts : {},
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function loadInitialData(): InitialStoreData {
   if (typeof window === 'undefined') {
     return { sellers: [], sales: [], goals: {}, payouts: {} };

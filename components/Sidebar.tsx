@@ -8,16 +8,26 @@ import {
   Users,
   Dumbbell,
   HardDriveDownload,
+  LogOut,
+  Cloud,
 } from 'lucide-react';
 import { TabId } from '@/types/finance';
 
 interface SidebarProps {
   activeTab: TabId;
+  userEmail: string | null;
+  userName: string | null;
   onSelectTab: (tab: TabId) => void;
   onOpenBackupModal: () => void;
+  onSignOut: () => void;
 }
 
-const NAV_ITEMS: { id: TabId; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }[] = [
+const NAV_ITEMS: {
+  id: TabId;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Painel', icon: LayoutDashboard },
   { id: 'nova-venda', label: 'Nova Venda', shortLabel: 'Vender', icon: PlusCircle },
   { id: 'historico', label: 'Histórico de Vendas', shortLabel: 'Histórico', icon: History },
@@ -26,8 +36,11 @@ const NAV_ITEMS: { id: TabId; label: string; shortLabel: string; icon: React.Com
 
 export default function Sidebar({
   activeTab,
+  userEmail,
+  userName,
   onSelectTab,
   onOpenBackupModal,
+  onSignOut,
 }: SidebarProps) {
   const [logoError, setLogoError] = useState(false);
 
@@ -76,7 +89,9 @@ export default function Sidebar({
                     : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/50'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#44D62C]' : 'text-zinc-500'}`} />
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#44D62C]' : 'text-zinc-500'}`}
+                />
                 <span className="truncate">{item.label}</span>
               </button>
             );
@@ -84,19 +99,45 @@ export default function Sidebar({
         </nav>
 
         <div className="p-4 border-t border-zinc-800/80 space-y-3">
-          <div className="flex items-center justify-between text-xs text-zinc-500 px-1">
-            <span>Comissão padrão</span>
-            <span className="font-mono tabular-nums text-zinc-300 font-medium">5,0%</span>
+          <div className="px-1 space-y-1">
+            <div className="flex items-center justify-between text-xs text-zinc-400">
+              <span className="inline-flex items-center gap-1.5">
+                <Cloud className="w-3.5 h-3.5 text-[#44D62C]" />
+                <span>Firebase</span>
+              </span>
+              <span className="font-mono tabular-nums text-zinc-300 font-medium">
+                5,0%
+              </span>
+            </div>
+            {(userName || userEmail) && (
+              <p
+                className="text-[11px] text-zinc-500 truncate"
+                title={userEmail ?? undefined}
+              >
+                {userName || userEmail}
+              </p>
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenBackupModal}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-medium bg-[#191D25] border border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700 transition-colors"
-          >
-            <HardDriveDownload className="w-3.5 h-3.5 text-[#44D62C]" />
-            <span>Backup e Dados</span>
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onOpenBackupModal}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-[#191D25] border border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700 transition-colors"
+            >
+              <HardDriveDownload className="w-3.5 h-3.5 text-[#44D62C]" />
+              <span>Backup</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium bg-[#191D25] border border-zinc-800 text-zinc-300 hover:text-white hover:border-zinc-700 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5 text-zinc-400" />
+              <span>Sair</span>
+            </button>
+          </div>
         </div>
       </aside>
 

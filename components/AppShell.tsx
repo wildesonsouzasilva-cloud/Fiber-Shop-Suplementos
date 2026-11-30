@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { User, onAuthStateChanged, signOut } from 'firebase/auth';
 import {
   CheckCircle2,
   Dumbbell,
@@ -10,6 +11,9 @@ import {
   Download,
   Upload,
   AlertCircle,
+  CloudUpload,
+  LogOut,
+  Sparkles,
 } from 'lucide-react';
 import {
   CommissionPayoutsMap,
@@ -31,12 +35,9 @@ import {
 import {
   InitialStoreData,
   buildBackupPayload,
-  loadInitialData,
+  buildInitialSeedData,
   parseBackupJSON,
-  saveGoals,
-  savePayouts,
-  saveSales,
-  saveSellers,
+  readExistingLocalDataIfAny,
 } from '@/lib/storage';
 import {
   computePeriodKPIs,
@@ -51,6 +52,25 @@ import {
   generateMonthlyReportPDF,
   generateSellerStatementPDF,
 } from '@/lib/pdf-export';
+import { auth, testConnection } from '@/lib/firebase';
+import {
+  createSaleInFirestore,
+  createSellerInFirestore,
+  deleteSaleInFirestore,
+  deleteSellerInFirestore,
+  migrateDataToFirestore,
+  saveMonthlyGoalsInFirestore,
+  subscribeUserGoals,
+  subscribeUserPayouts,
+  subscribeUserSales,
+  subscribeUserSellerGoals,
+  subscribeUserSellers,
+  togglePayoutInFirestore,
+  updateSaleInFirestore,
+  updateSellerInFirestore,
+  upsertUserProfile,
+} from '@/lib/firestore-service';
+import AuthScreen from '@/components/AuthScreen';
 import Sidebar from '@/components/Sidebar';
 import PeriodSelector from '@/components/PeriodSelector';
 import DashboardView from '@/components/DashboardView';
@@ -65,35 +85,161 @@ const TAB_TITLES: Record<TabId, string> = {
   vendedores: 'Vendedores',
 };
 
-const emptySubscribe = () => () => {};
-
 export default function AppShell() {
-  const hydrated = useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
-  );
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [cloudReady, setCloudReady] = useState(false);
+  const [firestoreError, setFirestoreError] = useState<Error | null>(null);
+
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [period, setPeriod] = useState<PeriodFilter>(getCurrentYearMonth);
 
-  const [initialStore] = useState<InitialStoreData>(() => loadInitialData());
-  const [sellers, setSellers] = useState<Seller[]>(initialStore.sellers);
-  const [sales, setSales] = useState<Sale[]>(initialStore.sales);
-  const [goals, setGoals] = useState<MonthlyGoalsMap>(initialStore.goals);
-  const [payouts, setPayouts] = useState<CommissionPayoutsMap>(
-    initialStore.payouts
-  );
+  const [sellers, setSellers] = useState<Seller[]>([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [storeGoalsByPeriod, setStoreGoalsByPeriod] = useState<
+    Record<string, number>
+  >({});
+  const [sellerGoalsByPeriod, setSellerGoalsByPeriod] = useState<
+    Record<string, Record<string, number>>
+  >({});
+  const [payouts, setPayouts] = useState<CommissionPayoutsMap>({});
 
   const [toast, setToast] = useState<string | null>(null);
   const [mobileLogoError, setMobileLogoError] = useState(false);
+
+  // Migration / seed helpers when cloud workspace is empty
+  const [localMigrationData, setLocalMigrationData] =
+    useState<InitialStoreData | null>(null);
+  const [migrationDismissed, setMigrationDismissed] = useState(false);
+  const [migrating, setMigrating] = useState(false);
 
   // Backup modal state
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<InitialStoreData | null>(
     null
   );
+  const [restoring, setRestoring] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // If a Firestore listener or write threw a structured error, surface to ErrorBoundary
+  if (firestoreError) {
+    throw firestoreError;
+  }
+
+  useEffect(() => {
+    void testConnection();
+    const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        setCloudReady(false);
+        setSellers([]);
+        setSales([]);
+        setStoreGoalsByPeriod({});
+        setSellerGoalsByPeriod({});
+        setPayouts({});
+      } else {
+        setLocalMigrationData(readExistingLocalDataIfAny());
+      }
+    });
+    return () => unsubAuth();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
+    let cancelled = false;
+    const loadedFlags = {
+      sellers: false,
+      sales: false,
+      goals: false,
+      sellerGoals: false,
+      payouts: false,
+    };
+
+    const markLoaded = (key: keyof typeof loadedFlags) => {
+      loadedFlags[key] = true;
+      if (
+        !cancelled &&
+        loadedFlags.sellers &&
+        loadedFlags.sales &&
+        loadedFlags.goals &&
+        loadedFlags.sellerGoals &&
+        loadedFlags.payouts
+      ) {
+        setCloudReady(true);
+      }
+    };
+
+    const onListenerError = (err: unknown) => {
+      if (cancelled) return;
+      setFirestoreError(
+        err instanceof Error ? err : new Error(String(err))
+      );
+    };
+
+    upsertUserProfile(user).catch(onListenerError);
+
+    const unsubSellers = subscribeUserSellers(
+      user.uid,
+      (list) => {
+        if (cancelled) return;
+        setSellers(list);
+        markLoaded('sellers');
+      },
+      onListenerError
+    );
+
+    const unsubSales = subscribeUserSales(
+      user.uid,
+      (list) => {
+        if (cancelled) return;
+        setSales(list);
+        markLoaded('sales');
+      },
+      onListenerError
+    );
+
+    const unsubGoals = subscribeUserGoals(
+      user.uid,
+      (map) => {
+        if (cancelled) return;
+        setStoreGoalsByPeriod(map);
+        markLoaded('goals');
+      },
+      onListenerError
+    );
+
+    const unsubSellerGoals = subscribeUserSellerGoals(
+      user.uid,
+      (map) => {
+        if (cancelled) return;
+        setSellerGoalsByPeriod(map);
+        markLoaded('sellerGoals');
+      },
+      onListenerError
+    );
+
+    const unsubPayouts = subscribeUserPayouts(
+      user.uid,
+      (map) => {
+        if (cancelled) return;
+        setPayouts(map);
+        markLoaded('payouts');
+      },
+      onListenerError
+    );
+
+    return () => {
+      cancelled = true;
+      unsubSellers();
+      unsubSales();
+      unsubGoals();
+      unsubSellerGoals();
+      unsubPayouts();
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!toast) return;
@@ -104,6 +250,21 @@ export default function AppShell() {
   const showToast = (msg: string) => {
     setToast(msg);
   };
+
+  const goals: MonthlyGoalsMap = useMemo(() => {
+    const combined: MonthlyGoalsMap = {};
+    const keys = new Set([
+      ...Object.keys(storeGoalsByPeriod),
+      ...Object.keys(sellerGoalsByPeriod),
+    ]);
+    for (const k of keys) {
+      combined[k] = {
+        storeGoal: storeGoalsByPeriod[k] ?? 0,
+        sellerGoals: sellerGoalsByPeriod[k] ?? {},
+      };
+    }
+    return combined;
+  }, [storeGoalsByPeriod, sellerGoalsByPeriod]);
 
   const periodKey = useMemo(() => getPeriodKey(period), [period]);
 
@@ -138,15 +299,12 @@ export default function AppShell() {
     [goals, periodKey]
   );
 
-  const handleAddSale = (payload: SaleSubmitPayload) => {
-    const newSale: Sale = {
-      id: generateId('sale'),
-      ...payload,
-      createdAt: new Date().toISOString(),
-    };
-    const nextSales = [newSale, ...sales];
-    setSales(nextSales);
-    saveSales(nextSales);
+  const handleAddSale = async (payload: SaleSubmitPayload) => {
+    if (!user) return;
+    const saleId = generateId('sale');
+    await createSaleInFirestore(user.uid, saleId, payload).catch((err) => {
+      setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+    });
 
     const [yearStr, monthStr] = payload.date.split('-');
     const saleYear = Number.parseInt(yearStr, 10);
@@ -159,96 +317,95 @@ export default function AppShell() {
       setPeriod({ month: saleMonth, year: saleYear });
     }
 
-    showToast(`Venda de ${payload.productName} registrada com sucesso.`);
+    showToast(`Venda de ${payload.productName} salva no Firebase.`);
   };
 
-  const handleUpdateSale = (saleId: string, payload: SaleSubmitPayload) => {
-    const nextSales = sales.map((s) =>
-      s.id === saleId
-        ? {
-            ...s,
-            ...payload,
-          }
-        : s
+  const handleUpdateSale = async (saleId: string, payload: SaleSubmitPayload) => {
+    if (!user) return;
+    await updateSaleInFirestore(user.uid, saleId, payload).catch((err) => {
+      setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+    });
+    showToast('Venda atualizada no Firebase.');
+  };
+
+  const handleDeleteSale = async (saleId: string) => {
+    await deleteSaleInFirestore(saleId).catch((err) => {
+      setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+    });
+    showToast('Venda removida do Firebase.');
+  };
+
+  const handleAddSeller = async (name: string, status: SellerStatus) => {
+    if (!user) return;
+    const sellerId = generateId('sel');
+    await createSellerInFirestore(user.uid, sellerId, name, status).catch(
+      (err) => {
+        setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
     );
-    setSales(nextSales);
-    saveSales(nextSales);
-    showToast('Venda atualizada com sucesso.');
+    showToast(`Vendedor ${name} salvo no Firebase.`);
   };
 
-  const handleDeleteSale = (saleId: string) => {
-    const nextSales = sales.filter((s) => s.id !== saleId);
-    setSales(nextSales);
-    saveSales(nextSales);
-    showToast('Venda removida do histórico.');
-  };
+  const handleUpdateSeller = async (
+    id: string,
+    name: string,
+    status: SellerStatus
+  ) => {
+    const trimmed = name.trim();
+    const saleIdsToRename = sales
+      .filter((s) => s.sellerId === id && s.sellerName !== trimmed)
+      .map((s) => s.id);
 
-  const handleAddSeller = (name: string, status: SellerStatus) => {
-    const newSeller: Seller = {
-      id: generateId('sel'),
-      name,
-      status,
-      createdAt: new Date().toISOString(),
-    };
-    const nextSellers = [...sellers, newSeller].sort((a, b) =>
-      a.name.localeCompare(b.name, 'pt-BR')
+    await updateSellerInFirestore(id, trimmed, status, saleIdsToRename).catch(
+      (err) => {
+        setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+      }
     );
-    setSellers(nextSellers);
-    saveSellers(nextSellers);
-    showToast(`Vendedor ${name} cadastrado.`);
+    showToast(`Cadastro de ${trimmed} atualizado.`);
   };
 
-  const handleUpdateSeller = (id: string, name: string, status: SellerStatus) => {
-    const nextSellers = sellers
-      .map((s) => (s.id === id ? { ...s, name, status } : s))
-      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-    setSellers(nextSellers);
-    saveSellers(nextSellers);
-
-    const nextSales = sales.map((sale) =>
-      sale.sellerId === id && sale.sellerName !== name
-        ? { ...sale, sellerName: name }
-        : sale
-    );
-    setSales(nextSales);
-    saveSales(nextSales);
-
-    showToast(`Cadastro de ${name} atualizado.`);
-  };
-
-  const handleDeleteSeller = (id: string) => {
+  const handleDeleteSeller = async (id: string) => {
     const target = sellers.find((s) => s.id === id);
-    const nextSellers = sellers.filter((s) => s.id !== id);
-    setSellers(nextSellers);
-    saveSellers(nextSellers);
+    await deleteSellerInFirestore(id).catch((err) => {
+      setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+    });
     if (target) {
       showToast(`Vendedor ${target.name} excluído.`);
     }
   };
 
-  const handleUpdateGoal = (nextGoal: MonthlyGoalConfig) => {
-    const nextGoals: MonthlyGoalsMap = {
-      ...goals,
-      [periodKey]: nextGoal,
-    };
-    setGoals(nextGoals);
-    saveGoals(nextGoals);
-    showToast(`Metas de ${getPeriodLabel(period.month, period.year)} atualizadas.`);
+  const handleUpdateGoal = async (nextGoal: MonthlyGoalConfig) => {
+    if (!user) return;
+    const prevSellerIds = Object.keys(currentGoalConfig.sellerGoals ?? {});
+    await saveMonthlyGoalsInFirestore(
+      user.uid,
+      periodKey,
+      nextGoal.storeGoal,
+      nextGoal.sellerGoals ?? {},
+      prevSellerIds
+    ).catch((err) => {
+      setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+    });
+    showToast(`Metas de ${getPeriodLabel(period.month, period.year)} salvas.`);
   };
 
-  const handleTogglePayout = (sellerId: string) => {
+  const handleTogglePayout = async (sellerId: string) => {
+    if (!user) return;
     const payoutKey = `${periodKey}::${sellerId}`;
     const current = payouts[payoutKey];
     const nextPaid = !current?.paid;
-    const nextPayouts: CommissionPayoutsMap = {
-      ...payouts,
-      [payoutKey]: {
-        paid: nextPaid,
-        paidAt: nextPaid ? getTodayISO() : null,
-      },
-    };
-    setPayouts(nextPayouts);
-    savePayouts(nextPayouts);
+    const paidAt = nextPaid ? getTodayISO() : null;
+
+    await togglePayoutInFirestore(
+      user.uid,
+      periodKey,
+      sellerId,
+      nextPaid,
+      paidAt
+    ).catch((err) => {
+      setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+    });
+
     showToast(
       nextPaid
         ? 'Comissão marcada como paga.'
@@ -330,40 +487,79 @@ export default function AppShell() {
     }
   };
 
-  const handleConfirmRestore = () => {
-    if (!pendingRestore) return;
-    setSellers(pendingRestore.sellers);
-    setSales(pendingRestore.sales);
-    setGoals(pendingRestore.goals);
-    setPayouts(pendingRestore.payouts);
-
-    saveSellers(pendingRestore.sellers);
-    saveSales(pendingRestore.sales);
-    saveGoals(pendingRestore.goals);
-    savePayouts(pendingRestore.payouts);
-
-    setPendingRestore(null);
-    setBackupModalOpen(false);
-    showToast('Backup restaurado com sucesso.');
+  const handleConfirmRestore = async () => {
+    if (!pendingRestore || !user) return;
+    setRestoring(true);
+    try {
+      await migrateDataToFirestore(user.uid, pendingRestore);
+      setPendingRestore(null);
+      setBackupModalOpen(false);
+      showToast('Backup importado para o Firebase com sucesso.');
+    } catch (err) {
+      setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setRestoring(false);
+    }
   };
+
+  const handleMigrateLocalData = async (sourceData: InitialStoreData) => {
+    if (!user) return;
+    setMigrating(true);
+    try {
+      await migrateDataToFirestore(user.uid, sourceData);
+      setMigrationDismissed(true);
+      showToast('Dados sincronizados com o Firebase.');
+    } catch (err) {
+      setFirestoreError(err instanceof Error ? err : new Error(String(err)));
+    } finally {
+      setMigrating(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#0B0D10] flex items-center justify-center p-6">
+        <div className="space-y-3 w-64 animate-pulse">
+          <div className="h-10 bg-zinc-800/70 rounded-lg" />
+          <div className="h-4 bg-zinc-800/50 rounded w-3/4 mx-auto" />
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthScreen />;
+  }
+
+  const showEmptyWorkspacePrompt =
+    cloudReady &&
+    !migrationDismissed &&
+    sellers.length === 0 &&
+    sales.length === 0;
 
   return (
     <div className="min-h-screen bg-[#0B0D10] text-[#F4F4F6] flex flex-col lg:flex-row">
       <Sidebar
         activeTab={activeTab}
+        userEmail={user.email}
+        userName={user.displayName}
         onSelectTab={setActiveTab}
         onOpenBackupModal={() => {
           setPendingRestore(null);
           setBackupError(null);
           setBackupModalOpen(true);
         }}
+        onSignOut={handleSignOut}
       />
 
       <div className="flex-1 min-w-0 flex flex-col pb-20 lg:pb-0">
         {/* Top Header */}
         <header className="sticky top-0 z-30 bg-[#0B0D10]/90 backdrop-blur-md border-b border-zinc-800/80 px-4 sm:px-6 lg:px-8 py-3.5">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            {/* Mobile Brand + Desktop Breadcrumb */}
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="lg:hidden bg-white rounded-md px-2 py-1 flex items-center justify-center shrink-0">
@@ -385,35 +581,100 @@ export default function AppShell() {
                   <span className="font-semibold text-zinc-100">
                     Fiber Shop Suplementos
                   </span>
-                  <span className="text-zinc-600" aria-hidden="true">/</span>
+                  <span className="text-zinc-600" aria-hidden="true">
+                    /
+                  </span>
                   <span className="text-zinc-400">{TAB_TITLES[activeTab]}</span>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingRestore(null);
-                  setBackupError(null);
-                  setBackupModalOpen(true);
-                }}
-                aria-label="Backup e Dados"
-                title="Backup e Dados"
-                className="lg:hidden h-9 w-9 flex items-center justify-center rounded-lg bg-[#191D25] border border-zinc-800 text-zinc-300"
-              >
-                <HardDriveDownload className="w-4 h-4 text-[#44D62C]" />
-              </button>
+              <div className="lg:hidden flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingRestore(null);
+                    setBackupError(null);
+                    setBackupModalOpen(true);
+                  }}
+                  aria-label="Backup e Dados"
+                  title="Backup e Dados"
+                  className="h-9 w-9 flex items-center justify-center rounded-lg bg-[#191D25] border border-zinc-800 text-zinc-300"
+                >
+                  <HardDriveDownload className="w-4 h-4 text-[#44D62C]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  aria-label="Sair da conta"
+                  title="Sair da conta"
+                  className="h-9 w-9 flex items-center justify-center rounded-lg bg-[#191D25] border border-zinc-800 text-zinc-300"
+                >
+                  <LogOut className="w-4 h-4 text-zinc-400" />
+                </button>
+              </div>
             </div>
 
-            {/* Global Period Filter */}
             <PeriodSelector period={period} onChange={setPeriod} />
           </div>
         </header>
 
         {/* Main Viewport */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
-          <div className="max-w-7xl mx-auto">
-            {!hydrated ? (
+          <div className="max-w-7xl mx-auto space-y-6">
+            {showEmptyWorkspacePrompt && (
+              <div className="bg-[#13161C] border border-[#44D62C]/40 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  {localMigrationData ? (
+                    <CloudUpload className="w-5 h-5 text-[#44D62C] shrink-0 mt-0.5" />
+                  ) : (
+                    <Sparkles className="w-5 h-5 text-[#44D62C] shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <p className="text-sm font-semibold text-zinc-100">
+                      {localMigrationData
+                        ? 'Dados locais encontrados neste navegador'
+                        : 'Sua conta Firebase está pronta'}
+                    </p>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      {localMigrationData
+                        ? `Deseja enviar as ${localMigrationData.sales.length} vendas e ${localMigrationData.sellers.length} vendedores salvos localmente para o Firebase?`
+                        : 'Cadastre seus vendedores na aba Vendedores ou carregue dados de exemplo para testar o fluxo.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+                  {localMigrationData ? (
+                    <button
+                      type="button"
+                      disabled={migrating}
+                      onClick={() => handleMigrateLocalData(localMigrationData)}
+                      className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#44D62C] text-zinc-950 hover:bg-[#3BC425] transition-colors disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {migrating ? 'Enviando...' : 'Importar para o Firebase'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={migrating}
+                      onClick={() => handleMigrateLocalData(buildInitialSeedData())}
+                      className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#44D62C] text-zinc-950 hover:bg-[#3BC425] transition-colors disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {migrating ? 'Carregando...' : 'Carregar Dados de Exemplo'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setMigrationDismissed(true)}
+                    className="px-3 py-2 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200"
+                  >
+                    Dispensar
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!cloudReady ? (
               <div className="space-y-6 animate-pulse">
                 <div className="h-9 w-64 bg-zinc-800/70 rounded-lg" />
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -514,11 +775,14 @@ export default function AppShell() {
           <div className="w-full max-w-lg bg-[#13161C] border border-zinc-800 rounded-xl shadow-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-zinc-800 flex items-center justify-between">
               <div>
-                <h2 id="backup-modal-title" className="text-lg font-semibold text-zinc-100">
-                  Backup e Restauração de Dados
+                <h2
+                  id="backup-modal-title"
+                  className="text-lg font-semibold text-zinc-100"
+                >
+                  Backup e Restauração (Firebase)
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Exporte uma cópia de segurança ou restaure dados em outro aparelho
+                  Exporte uma cópia em JSON ou importe dados diretamente para o Firebase
                 </p>
               </div>
               <button
@@ -533,7 +797,7 @@ export default function AppShell() {
 
             <div className="p-6 space-y-5">
               <div className="flex items-center justify-between text-xs text-zinc-400 border-b border-zinc-800/80 pb-4">
-                <span>Dados salvos neste navegador</span>
+                <span>Registros sincronizados na conta</span>
                 <span className="font-mono tabular-nums text-zinc-200">
                   {sales.length} vendas · {sellers.length} vendedores
                 </span>
@@ -563,7 +827,7 @@ export default function AppShell() {
                   className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium bg-[#191D25] border border-zinc-800 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800 transition-colors"
                 >
                   <Upload className="w-4 h-4 text-[#44D62C]" />
-                  <span>Selecionar Arquivo de Backup para Restaurar</span>
+                  <span>Importar Arquivo de Backup (JSON)</span>
                 </button>
               </div>
 
@@ -577,27 +841,29 @@ export default function AppShell() {
               {pendingRestore && (
                 <div className="p-4 rounded-lg bg-[#191D25] border border-[#44D62C]/50 space-y-3">
                   <p className="text-sm font-medium text-zinc-100">
-                    Backup pronto para restauração
+                    Backup pronto para envio ao Firebase
                   </p>
                   <p className="text-xs text-zinc-400 font-mono tabular-nums">
                     Contém {pendingRestore.sales.length} vendas e{' '}
-                    {pendingRestore.sellers.length} vendedores. A restauração substituirá os
-                    dados atuais deste navegador.
+                    {pendingRestore.sellers.length} vendedores. Os registros serão
+                    gravados no Firestore da sua conta.
                   </p>
                   <div className="flex items-center justify-end gap-2.5">
                     <button
                       type="button"
                       onClick={() => setPendingRestore(null)}
+                      disabled={restoring}
                       className="px-3 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white"
                     >
                       Cancelar
                     </button>
                     <button
                       type="button"
+                      disabled={restoring}
                       onClick={handleConfirmRestore}
-                      className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#44D62C] text-zinc-950 hover:bg-[#3BC425] transition-colors"
+                      className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#44D62C] text-zinc-950 hover:bg-[#3BC425] transition-colors disabled:opacity-50"
                     >
-                      Confirmar Restauração
+                      {restoring ? 'Importando...' : 'Confirmar Importação'}
                     </button>
                   </div>
                 </div>

@@ -1,0 +1,361 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado do usuário autenticado via Google no sistema Fiber Shop Suplementos.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário no Firebase Auth."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "E-mail verificado da conta Google."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Nome de exibição do usuário."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp da última atualização gerado pelo servidor."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "Seller": {
+      "title": "Seller",
+      "description": "Vendedor cadastrado na loja Fiber Shop Suplementos (comissão padrão fixa de 5%).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do proprietário da conta."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nome completo do vendedor."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ativo", "inativo"],
+          "description": "Situação cadastral do vendedor."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização gerado pelo servidor."
+        }
+      },
+      "required": ["ownerId", "name", "status", "createdAt", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Registro de venda de suplemento com apuração automática de valor líquido e comissão de 5%.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do proprietário da conta."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Data da venda no formato YYYY-MM-DD."
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nome do suplemento ou produto vendido."
+        },
+        "quantity": {
+          "type": "number",
+          "description": "Quantidade vendida (mínimo 1)."
+        },
+        "unitPrice": {
+          "type": "number",
+          "description": "Valor unitário bruto em Reais (R$)."
+        },
+        "grossTotal": {
+          "type": "number",
+          "description": "Valor total bruto em Reais (R$)."
+        },
+        "discountMode": {
+          "type": "string",
+          "enum": ["currency", "percent"],
+          "description": "Modo de aplicação do desconto."
+        },
+        "discountInput": {
+          "type": "number",
+          "description": "Valor digitado no campo de desconto."
+        },
+        "discountAmount": {
+          "type": "number",
+          "description": "Valor efetivo do desconto em Reais (R$)."
+        },
+        "finalTotal": {
+          "type": "number",
+          "description": "Valor líquido final após desconto em Reais (R$)."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Pix", "Cartão de Crédito", "Cartão de Débito", "Dinheiro"],
+          "description": "Forma de pagamento utilizada."
+        },
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID do vendedor vinculado."
+        },
+        "sellerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nome do vendedor no momento do lançamento."
+        },
+        "commissionRate": {
+          "type": "number",
+          "description": "Taxa de comissão fixa (0.05)."
+        },
+        "commissionAmount": {
+          "type": "number",
+          "description": "Valor da comissão gerada (5% do valor final)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Observação opcional da venda."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização gerado pelo servidor."
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "productName",
+        "quantity",
+        "unitPrice",
+        "grossTotal",
+        "discountMode",
+        "discountInput",
+        "discountAmount",
+        "finalTotal",
+        "paymentMethod",
+        "sellerId",
+        "sellerName",
+        "commissionRate",
+        "commissionAmount",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MonthlyGoal": {
+      "title": "MonthlyGoal",
+      "description": "Meta mensal de faturamento líquido da loja para uma competência YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do proprietário da conta."
+        },
+        "periodKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$",
+          "description": "Competência no formato YYYY-MM."
+        },
+        "storeGoal": {
+          "type": "number",
+          "description": "Meta mensal da loja em Reais (R$)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização gerado pelo servidor."
+        }
+      },
+      "required": ["ownerId", "periodKey", "storeGoal", "createdAt", "updatedAt"]
+    },
+    "SellerMonthlyGoal": {
+      "title": "SellerMonthlyGoal",
+      "description": "Meta mensal individual opcional de um vendedor em uma competência YYYY-MM.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do proprietário da conta."
+        },
+        "periodKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$",
+          "description": "Competência no formato YYYY-MM."
+        },
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID do vendedor vinculado."
+        },
+        "goalAmount": {
+          "type": "number",
+          "description": "Valor da meta individual em Reais (R$)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização gerado pelo servidor."
+        }
+      },
+      "required": [
+        "ownerId",
+        "periodKey",
+        "sellerId",
+        "goalAmount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommissionPayout": {
+      "title": "CommissionPayout",
+      "description": "Registro de pagamento ou pendência de comissão mensal de um vendedor.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do proprietário da conta."
+        },
+        "periodKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$",
+          "description": "Competência no formato YYYY-MM."
+        },
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID do vendedor vinculado."
+        },
+        "paid": {
+          "type": "boolean",
+          "description": "Indica se a comissão do período foi quitada."
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Data do pagamento YYYY-MM-DD ou vazio quando pendente."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização gerado pelo servidor."
+        }
+      },
+      "required": [
+        "ownerId",
+        "periodKey",
+        "sellerId",
+        "paid",
+        "paidAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado do usuário autenticado, isolado por UID."
+    },
+    "/sellers/{sellerId}": {
+      "schema": { "$ref": "#/entities/Seller" },
+      "description": "Vendedores cadastrados por proprietário."
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Lançamentos mensais de vendas da loja Fiber Shop Suplementos."
+    },
+    "/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/MonthlyGoal" },
+      "description": "Metas mensais de faturamento da loja por competência YYYY-MM."
+    },
+    "/sellerGoals/{sellerGoalId}": {
+      "schema": { "$ref": "#/entities/SellerMonthlyGoal" },
+      "description": "Metas mensais individuais por vendedor e competência."
+    },
+    "/payouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/CommissionPayout" },
+      "description": "Controle de quitação de comissões mensais por vendedor."
+    }
+  }
+}
