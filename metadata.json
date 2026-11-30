@@ -1,0 +1,6 @@
+{
+  "name": "Fiber Shop Suplementos — Controle Financeiro",
+  "description": "Sistema de controle financeiro, fluxo de caixa, registro de vendas mensais e apuração de comissões (5%) para a Fiber Shop Suplementos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
